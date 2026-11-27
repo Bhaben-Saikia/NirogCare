@@ -50,6 +50,8 @@ const App = () => (
             <Route path="/services" element={<Services />} />
             <Route path="/service/:serviceId" element={<ServiceDetail />} />
             <Route path="/nearby-stores" element={<NearbyStores />} />
+            <Route path="/pharmacy" element={<NearbyStores />} />
+            <Route path="/stores" element={<NearbyStores />} />
             <Route path="/chat" element={<Chat />} />
             <Route path="/health-tips" element={<HealthTips />} />
             <Route path="/govt-schemes" element={<GovtSchemes />} />

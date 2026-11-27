@@ -117,7 +117,11 @@ export default function PrescriptionResult() {
             </div>
 
             {/* Find Stores Button */}
-            <Link to="/nearby-stores">
+            <Link
+              to={`/nearby-stores?medicine=${encodeURIComponent(
+                prescriptionData.medications.map((m) => m.name).join(', ')
+              )}`}
+            >
               <Button className="w-full gradient-hero rounded-2xl h-14 text-lg">
                 <MapPin className="w-5 h-5 mr-2" />
                 पास की दवा दुकान खोजें / Find Nearby Medical Stores

@@ -7,7 +7,7 @@ import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Header from '@/components/layout/Header';
 import FloatingChatButton from '@/components/layout/FloatingChatButton';
-import { ArrowLeft, Bell, Plus, Clock, Sparkles, Pill, Calendar, BellRing, X, Trash2, Edit2, Check, FileText } from 'lucide-react';
+import { ArrowLeft, Bell, Plus, Clock, Sparkles, Pill, Calendar, BellRing, X, Trash2, Edit2, Check, FileText, MapPin } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -315,6 +315,9 @@ export default function Reminders() {
                     onToggle={() => toggleReminder(reminder.id)}
                     onEdit={() => startEdit(reminder)}
                     onDelete={() => handleDeleteReminder(reminder.id)}
+                    onFindPharmacy={() =>
+                      navigate(`/nearby-stores?medicine=${encodeURIComponent(reminder.medicine)}`)
+                    }
                     onSave={() => handleUpdateReminder(reminder.id)}
                     onCancel={cancelEdit}
                     editState={{
@@ -356,6 +359,9 @@ export default function Reminders() {
                 onToggle={() => toggleReminder(reminder.id)}
                 onEdit={() => startEdit(reminder)}
                 onDelete={() => handleDeleteReminder(reminder.id)}
+                onFindPharmacy={() =>
+                  navigate(`/nearby-stores?medicine=${encodeURIComponent(reminder.medicine)}`)
+                }
                 onSave={() => handleUpdateReminder(reminder.id)}
                 onCancel={cancelEdit}
                 editState={{
@@ -450,6 +456,7 @@ interface ReminderCardProps {
   onToggle: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onFindPharmacy: () => void;
   onSave: () => void;
   onCancel: () => void;
   editState: {
@@ -473,6 +480,7 @@ function ReminderCard({
   onToggle,
   onEdit,
   onDelete,
+  onFindPharmacy,
   onSave,
   onCancel,
   editState,
@@ -576,6 +584,13 @@ function ReminderCard({
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={onFindPharmacy}
+              title="Find nearby pharmacy for this medicine"
+              className="p-2 rounded-xl hover:bg-emerald-500/10 transition-colors"
+            >
+              <MapPin className="w-4 h-4 text-emerald-600" />
+            </button>
             <button
               onClick={onEdit}
               className="p-2 rounded-xl hover:bg-muted transition-colors"

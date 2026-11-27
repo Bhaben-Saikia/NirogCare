@@ -2654,64 +2654,170 @@ function calculateBoundingBox(lat, lng, radiusKm) {
   const maxLat = (lat + latDelta).toFixed(4);
   const maxLng = (lng + lngDelta).toFixed(4);
   const minLat = (lat - latDelta).toFixed(4);
-  return `${minLng},${maxLat},${maxLng},${minLat}`;
+  return {
+    nominatimViewbox: `${minLng},${maxLat},${maxLng},${minLat}`,
+    photonBbox: `${minLng},${minLat},${maxLng},${maxLat}`
+  };
+}
+var PHARMACY_NAME_REGEX = /pharmacy|pharma|medicos|medico|medical|chemist|druggist|drug\s*store|aushadhi|ausadh|medicine|homoeo|homeo|ayurved|apollo|medplus|wellness\s*forever|netmeds|frank\s*ross|dava/i;
+var EXCLUDED_OSM_KEYS = /* @__PURE__ */ new Set([
+  "highway",
+  "railway",
+  "waterway",
+  "aeroway",
+  "boundary",
+  "place",
+  "natural",
+  "landuse",
+  "leisure",
+  "tourism"
+]);
+var EXCLUDED_OSM_VALUES = /* @__PURE__ */ new Set([
+  "hospital",
+  "university",
+  "college",
+  "school",
+  "bus_stop",
+  "station",
+  "residential",
+  "primary",
+  "secondary",
+  "tertiary"
+]);
+function isGenuinePharmacyPoi(osmKey, osmValue, name) {
+  const k = (osmKey || "").toLowerCase();
+  const v = (osmValue || "").toLowerCase();
+  if (EXCLUDED_OSM_KEYS.has(k) || EXCLUDED_OSM_VALUES.has(v)) {
+    return false;
+  }
+  if (v === "pharmacy" || v === "chemist" || v === "medical_supply" || v === "drugstore" || v === "apotheke") {
+    return true;
+  }
+  if ((k === "amenity" || k === "shop" || k === "healthcare" || k === "office") && PHARMACY_NAME_REGEX.test(name)) {
+    return true;
+  }
+  return false;
 }
 async function fetchNearbyPharmaciesFromOSM(lat, lng, radiusKm = 8) {
-  const viewbox = calculateBoundingBox(lat, lng, radiusKm);
-  const endpoints = [
-    `https://nominatim.openstreetmap.org/search?format=json&amenity=pharmacy&bounded=1&viewbox=${viewbox}&limit=35`,
-    `https://nominatim.openstreetmap.org/search?format=json&shop=chemist&bounded=1&viewbox=${viewbox}&limit=35`
-  ];
-  const rawItems = [];
+  const { nominatimViewbox, photonBbox } = calculateBoundingBox(lat, lng, radiusKm);
+  const pharmacies = [];
+  const seenIds = /* @__PURE__ */ new Set();
+  const pushUniquePharmacy = (candidate) => {
+    if (seenIds.has(candidate.id)) return;
+    const dKm = distanceKm(lat, lng, candidate.itemLat, candidate.itemLng);
+    if (dKm > radiusKm * 1.5) return;
+    const normName = candidate.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const duplicate = pharmacies.some((existing) => {
+      const existingNorm = existing.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const nearSameSpot = distanceKm(existing.location.lat, existing.location.lng, candidate.itemLat, candidate.itemLng) < 0.025;
+      return nearSameSpot && (existingNorm === normName || !normName || !existingNorm);
+    });
+    if (duplicate) return;
+    seenIds.add(candidate.id);
+    pharmacies.push({
+      id: candidate.id,
+      name: candidate.name,
+      address: candidate.address,
+      distance: dKm < 1 ? `${Math.round(dKm * 1e3)} m` : `${dKm.toFixed(1)} km`,
+      distanceMeters: Math.round(dKm * 1e3),
+      phone: candidate.phone,
+      rating: candidate.rating,
+      isOpen: candidate.isOpen ?? true,
+      openingHours: candidate.openingHours || "Open Today",
+      location: { lat: candidate.itemLat, lng: candidate.itemLng }
+    });
+  };
+  const photonQueries = ["pharmacy", "medicos", "medical store", "aushadhi"];
   await Promise.allSettled(
-    endpoints.map(async (url) => {
+    photonQueries.map(async (q) => {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 6e3);
+        const timer = setTimeout(() => controller.abort(), 5500);
+        const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=${lat}&lon=${lng}&bbox=${photonBbox}&limit=35`;
         const res = await fetch(url, {
           headers: {
-            "User-Agent": "NirogCare-Platform/1.0 (contact: bhabens170@gmail.com)",
+            "User-Agent": "NirogCare-Platform/1.0 (https://nirog-care-8e4v.vercel.app)",
             Accept: "application/json"
           },
           signal: controller.signal
         });
         clearTimeout(timer);
-        if (res.ok) {
-          const list = await res.json();
-          if (Array.isArray(list)) rawItems.push(...list);
+        if (!res.ok) return;
+        const data = await res.json();
+        for (const f of data.features || []) {
+          const props = f.properties || {};
+          const coords = f.geometry?.coordinates;
+          if (!Array.isArray(coords) || coords.length < 2) continue;
+          const itemLng = Number(coords[0]);
+          const itemLat = Number(coords[1]);
+          if (isNaN(itemLat) || isNaN(itemLng)) continue;
+          const rawName = (props.name || "").trim();
+          if (!isGenuinePharmacyPoi(props.osm_key, props.osm_value, rawName || q)) continue;
+          const area = props.street || props.district || props.locality || props.suburb || "";
+          let displayName = rawName || "Medical Store";
+          if (/^(pharmacy|chemist|medical store)$/i.test(displayName) && area) {
+            displayName = `${displayName} (${area})`;
+          }
+          const addrParts = [
+            props.housenumber && props.street ? `${props.housenumber} ${props.street}` : props.street,
+            props.locality || props.suburb || props.district,
+            props.city || props.county || props.state
+          ].filter(Boolean);
+          pushUniquePharmacy({
+            id: `osm-${props.osm_type || "N"}${props.osm_id || `${itemLat}-${itemLng}`}`,
+            name: displayName,
+            address: addrParts.length > 0 ? addrParts.join(", ") : "Near your location",
+            itemLat,
+            itemLng,
+            openingHours: props.opening_hours || "Open Today"
+          });
         }
       } catch {
       }
     })
   );
-  const seenIds = /* @__PURE__ */ new Set();
-  const pharmacies = [];
-  for (const item of rawItems) {
-    const id = String(item.osm_id || item.place_id || Math.random());
-    if (seenIds.has(id)) continue;
-    seenIds.add(id);
-    const itemLat = parseFloat(item.lat);
-    const itemLng = parseFloat(item.lon);
-    if (isNaN(itemLat) || isNaN(itemLng)) continue;
-    const dKm = distanceKm(lat, lng, itemLat, itemLng);
-    const rawParts = (item.display_name || "").split(",").map((s) => s.trim());
-    let name = item.name || rawParts[0] || "Medical Store";
-    if (/^pharmacy$/i.test(name) || /^chemist$/i.test(name)) {
-      if (rawParts.length > 1) {
-        name = `${rawParts[0]} (${rawParts[1]})`;
+  if (pharmacies.length < 5) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5500);
+      const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&amenity=pharmacy&bounded=1&viewbox=${nominatimViewbox}&limit=35`;
+      const res = await fetch(nomUrl, {
+        headers: {
+          "User-Agent": "NirogCare-Platform/1.0 (https://nirog-care-8e4v.vercel.app)",
+          Accept: "application/json"
+        },
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            const itemLat = parseFloat(item.lat);
+            const itemLng = parseFloat(item.lon);
+            if (isNaN(itemLat) || isNaN(itemLng)) continue;
+            const rawParts = (item.display_name || "").split(",").map((s) => s.trim());
+            const candidateName = (item.name || rawParts[0] || "Medical Store").trim();
+            if (!isGenuinePharmacyPoi(item.category || item.class, item.type, candidateName)) {
+              continue;
+            }
+            let name = candidateName;
+            if (/^(pharmacy|chemist)$/i.test(name) && rawParts.length > 1) {
+              name = `${rawParts[0]} (${rawParts[1]})`;
+            }
+            const address = rawParts.slice(1, 4).join(", ") || "Near your location";
+            pushUniquePharmacy({
+              id: `osm-${item.osm_id || item.place_id}`,
+              name,
+              address,
+              itemLat,
+              itemLng
+            });
+          }
+        }
       }
+    } catch {
     }
-    const address = rawParts.slice(1, 4).join(", ") || item.display_name || "Near your location";
-    pharmacies.push({
-      id: `osm-${id}`,
-      name,
-      address,
-      distance: dKm < 1 ? `${Math.round(dKm * 1e3)} m` : `${dKm.toFixed(1)} km`,
-      distanceMeters: Math.round(dKm * 1e3),
-      isOpen: true,
-      openingHours: "Open Today",
-      location: { lat: itemLat, lng: itemLng }
-    });
   }
   const googleApiKey = process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY;
   if (googleApiKey) {
@@ -2725,17 +2831,15 @@ async function fetchNearbyPharmaciesFromOSM(lat, lng, radiusKm = 8) {
             const grLat = gr.geometry?.location?.lat;
             const grLng = gr.geometry?.location?.lng;
             if (!grLat || !grLng) continue;
-            const dKm = distanceKm(lat, lng, grLat, grLng);
-            pharmacies.push({
+            pushUniquePharmacy({
               id: `gp-${gr.place_id}`,
               name: gr.name,
               address: gr.vicinity || "Near your location",
-              distance: dKm < 1 ? `${Math.round(dKm * 1e3)} m` : `${dKm.toFixed(1)} km`,
-              distanceMeters: Math.round(dKm * 1e3),
+              itemLat: grLat,
+              itemLng: grLng,
               isOpen: gr.opening_hours ? gr.opening_hours.open_now : true,
               openingHours: gr.opening_hours?.open_now ? "Open Now" : "Open Today",
-              rating: gr.rating,
-              location: { lat: grLat, lng: grLng }
+              rating: gr.rating
             });
           }
         }
@@ -2810,7 +2914,11 @@ async function handleApiRequest(req, res) {
       const pharmacies = await fetchNearbyPharmaciesFromOSM(lat, lng, radiusKm);
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json");
-      res.setHeader("Cache-Control", "s-maxage=300, stale-while-revalidate=600");
+      if (pharmacies.length >= 3) {
+        res.setHeader("Cache-Control", "s-maxage=300, stale-while-revalidate=600");
+      } else {
+        res.setHeader("Cache-Control", "no-store");
+      }
       res.end(JSON.stringify({ pharmacies }));
       return true;
     }
