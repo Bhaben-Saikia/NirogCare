@@ -2684,14 +2684,18 @@ var EXCLUDED_OSM_VALUES = /* @__PURE__ */ new Set([
   "secondary",
   "tertiary"
 ]);
-function isGenuinePharmacyPoi(osmKey, osmValue, name) {
+function isGenuinePharmacyPoi(osmKey, osmValue, name, photonType) {
   const k = (osmKey || "").toLowerCase();
   const v = (osmValue || "").toLowerCase();
-  if (EXCLUDED_OSM_KEYS.has(k) || EXCLUDED_OSM_VALUES.has(v)) {
+  const pType = (photonType || "").toLowerCase();
+  if (EXCLUDED_OSM_KEYS.has(k) || EXCLUDED_OSM_VALUES.has(v) || pType === "street" || pType === "district" || pType === "city" || pType === "locality") {
     return false;
   }
   if (v === "pharmacy" || v === "chemist" || v === "medical_supply" || v === "drugstore" || v === "apotheke") {
     return true;
+  }
+  if (/\b(line|lane|road|street|marg|flyover|bridge)\s*$/i.test(name.trim())) {
+    return false;
   }
   if ((k === "amenity" || k === "shop" || k === "healthcare" || k === "office") && PHARMACY_NAME_REGEX.test(name)) {
     return true;
@@ -2752,7 +2756,7 @@ async function fetchNearbyPharmaciesFromOSM(lat, lng, radiusKm = 8) {
           const itemLat = Number(coords[1]);
           if (isNaN(itemLat) || isNaN(itemLng)) continue;
           const rawName = (props.name || "").trim();
-          if (!isGenuinePharmacyPoi(props.osm_key, props.osm_value, rawName || q)) continue;
+          if (!isGenuinePharmacyPoi(props.osm_key, props.osm_value, rawName || q, props.type)) continue;
           const area = props.street || props.district || props.locality || props.suburb || "";
           let displayName = rawName || "Medical Store";
           if (/^(pharmacy|chemist|medical store)$/i.test(displayName) && area) {
@@ -3105,15 +3109,31 @@ async function handler(req, res) {
   try {
     const rawHeaders = req.headers || {};
     const matchedPath = rawHeaders["x-matched-path"];
-    const queryPath = req.query?.path;
+    const reqQuery = req.query || {};
+    const queryPath = reqQuery.path;
+    const originalUrl = req.url || "";
+    const qIdx = originalUrl.indexOf("?");
+    const searchParams = new URLSearchParams(qIdx >= 0 ? originalUrl.slice(qIdx + 1) : "");
+    searchParams.delete("path");
+    for (const [key, val] of Object.entries(reqQuery)) {
+      if (key === "path" || val === void 0 || searchParams.has(key)) continue;
+      if (Array.isArray(val)) {
+        if (val.length > 0) searchParams.set(key, String(val[0]));
+      } else {
+        searchParams.set(key, String(val));
+      }
+    }
+    const querySuffix = searchParams.toString() ? `?${searchParams.toString()}` : "";
+    let basePath = originalUrl.split("?")[0] || "/api";
     if (typeof matchedPath === "string" && matchedPath.startsWith("/api/")) {
-      req.url = matchedPath;
+      basePath = matchedPath.split("?")[0];
     } else if (queryPath) {
       const segments = Array.isArray(queryPath) ? queryPath.join("/") : String(queryPath);
-      req.url = "/api/" + segments;
-    } else if (req.url && !req.url.startsWith("/api/")) {
-      req.url = "/api" + (req.url.startsWith("/") ? req.url : "/" + req.url);
+      basePath = "/api/" + segments.replace(/^\/+/, "");
+    } else if (!basePath.startsWith("/api/")) {
+      basePath = "/api" + (basePath.startsWith("/") ? basePath : "/" + basePath);
     }
+    req.url = basePath + querySuffix;
     const handled = await handleApiRequest(req, res);
     if (!handled && !res.headersSent) {
       res.statusCode = 404;

@@ -9,16 +9,36 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   try {
     const rawHeaders = (req as any).headers || {};
     const matchedPath = rawHeaders['x-matched-path'];
-    const queryPath = (req as any).query?.path;
+    const reqQuery = ((req as any).query || {}) as Record<string, unknown>;
+    const queryPath = reqQuery.path;
 
+    // Preserve all query parameters (e.g., ?lat=...&lng=...&radius=...) across Vercel rewrites
+    const originalUrl = req.url || '';
+    const qIdx = originalUrl.indexOf('?');
+    const searchParams = new URLSearchParams(qIdx >= 0 ? originalUrl.slice(qIdx + 1) : '');
+    searchParams.delete('path');
+
+    for (const [key, val] of Object.entries(reqQuery)) {
+      if (key === 'path' || val === undefined || searchParams.has(key)) continue;
+      if (Array.isArray(val)) {
+        if (val.length > 0) searchParams.set(key, String(val[0]));
+      } else {
+        searchParams.set(key, String(val));
+      }
+    }
+    const querySuffix = searchParams.toString() ? `?${searchParams.toString()}` : '';
+
+    let basePath = originalUrl.split('?')[0] || '/api';
     if (typeof matchedPath === 'string' && matchedPath.startsWith('/api/')) {
-      req.url = matchedPath;
+      basePath = matchedPath.split('?')[0];
     } else if (queryPath) {
       const segments = Array.isArray(queryPath) ? queryPath.join('/') : String(queryPath);
-      req.url = '/api/' + segments;
-    } else if (req.url && !req.url.startsWith('/api/')) {
-      req.url = '/api' + (req.url.startsWith('/') ? req.url : '/' + req.url);
+      basePath = '/api/' + segments.replace(/^\/+/, '');
+    } else if (!basePath.startsWith('/api/')) {
+      basePath = '/api' + (basePath.startsWith('/') ? basePath : '/' + basePath);
     }
+
+    req.url = basePath + querySuffix;
 
     const handled = await handleApiRequest(req, res);
     if (!handled && !res.headersSent) {

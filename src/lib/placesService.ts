@@ -597,16 +597,24 @@ export async function searchNearbyPharmacies(
   try {
     const location = userLocation || (await getUserLocation());
 
-    // 1. Try serverless endpoint /api/pharmacies first (require >= 2 genuine POIs)
+    // 1. Try serverless endpoint /api/pharmacies first (verify results are genuinely near `location`)
+    const maxAllowedKm = (radiusMeters / 1000) * 2;
     try {
       const res = await fetch(
         `/api/pharmacies?lat=${location.lat}&lng=${location.lng}&radius=${radiusMeters}`
       );
       if (res.ok) {
         const data = (await res.json()) as { pharmacies?: Pharmacy[] };
-        const cleaned = (data.pharmacies || []).filter(
-          (p) => !/^pharmacy\s+line$/i.test(p.name.trim())
-        );
+        const cleaned = (data.pharmacies || []).filter((p) => {
+          if (/^pharmacy\s+line$/i.test(p.name.trim())) return false;
+          const dist = calculateDistance(
+            location.lat,
+            location.lng,
+            p.location.lat,
+            p.location.lng
+          );
+          return dist <= maxAllowedKm;
+        });
         if (cleaned.length >= 2) {
           return cleaned;
         }

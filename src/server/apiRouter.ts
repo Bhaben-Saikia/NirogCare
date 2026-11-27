@@ -90,11 +90,20 @@ const EXCLUDED_OSM_VALUES = new Set([
 function isGenuinePharmacyPoi(
   osmKey: string | undefined,
   osmValue: string | undefined,
-  name: string
+  name: string,
+  photonType?: string
 ): boolean {
   const k = (osmKey || '').toLowerCase();
   const v = (osmValue || '').toLowerCase();
-  if (EXCLUDED_OSM_KEYS.has(k) || EXCLUDED_OSM_VALUES.has(v)) {
+  const pType = (photonType || '').toLowerCase();
+  if (
+    EXCLUDED_OSM_KEYS.has(k) ||
+    EXCLUDED_OSM_VALUES.has(v) ||
+    pType === 'street' ||
+    pType === 'district' ||
+    pType === 'city' ||
+    pType === 'locality'
+  ) {
     return false;
   }
   if (
@@ -105,6 +114,9 @@ function isGenuinePharmacyPoi(
     v === 'apotheke'
   ) {
     return true;
+  }
+  if (/\b(line|lane|road|street|marg|flyover|bridge)\s*$/i.test(name.trim())) {
+    return false;
   }
   if ((k === 'amenity' || k === 'shop' || k === 'healthcare' || k === 'office') && PHARMACY_NAME_REGEX.test(name)) {
     return true;
@@ -184,7 +196,7 @@ async function fetchNearbyPharmaciesFromOSM(lat: number, lng: number, radiusKm: 
           if (isNaN(itemLat) || isNaN(itemLng)) continue;
 
           const rawName = (props.name || '').trim();
-          if (!isGenuinePharmacyPoi(props.osm_key, props.osm_value, rawName || q)) continue;
+          if (!isGenuinePharmacyPoi(props.osm_key, props.osm_value, rawName || q, props.type)) continue;
 
           const area = props.street || props.district || props.locality || props.suburb || '';
           let displayName = rawName || 'Medical Store';
