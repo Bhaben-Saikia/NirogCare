@@ -23,13 +23,12 @@ import { compressImageForOcr } from '@/lib/imageCompressor';
 import {
   searchNearbyPharmacies,
   openDirections,
+  openNearbyOnGoogleMaps,
   callPharmacy,
   getUserLocation,
-  requestPreciseLocation,
   type Pharmacy,
   type GeolocationResult
 } from '@/lib/placesService';
-import PharmacyMap from '@/components/pharmacy/PharmacyMap';
 import { useReminderStore, generateReminderTimes, formatTime12Hour } from '@/stores/reminderStore';
 import { toast } from 'sonner';
 import { useAppContext } from '@/context/AppContext';
@@ -224,13 +223,7 @@ export default function PrescriptionScanner() {
   const [isScanning, setIsScanning] = useState(false);
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
   const [pharmacies, setPharmacies] = useState<Pharmacy[]>([]);
-  const [userCoords, setUserCoords] = useState<GeolocationResult>({
-    lat: 26.1844,
-    lng: 91.7458,
-    city: 'Guwahati'
-  });
-  const [selectedPharmacyId, setSelectedPharmacyId] = useState<string | null>(null);
-  const [isLocatingGps, setIsLocatingGps] = useState(false);
+  const [userCoords, setUserCoords] = useState<GeolocationResult | undefined>(undefined);
   const [isLoadingPharmacies, setIsLoadingPharmacies] = useState(false);
   const [aiSuggestions, setAISuggestions] = useState<string[]>([]);
   const [showAllPharmacies, setShowAllPharmacies] = useState(false);
@@ -262,10 +255,10 @@ export default function PrescriptionScanner() {
     }
   }, [scanResult]);
 
-  const loadNearbyPharmacies = async (overrideLoc?: GeolocationResult) => {
+  const loadNearbyPharmacies = async () => {
     setIsLoadingPharmacies(true);
     try {
-      const loc = overrideLoc || (await getUserLocation());
+      const loc = await getUserLocation();
       setUserCoords(loc);
       const results = await searchNearbyPharmacies(loc);
       setPharmacies(results);
@@ -273,17 +266,6 @@ export default function PrescriptionScanner() {
       console.error('Error loading pharmacies:', error);
     } finally {
       setIsLoadingPharmacies(false);
-    }
-  };
-
-  const handlePreciseGps = async () => {
-    setIsLocatingGps(true);
-    try {
-      const fresh = await requestPreciseLocation();
-      setUserCoords(fresh);
-      await loadNearbyPharmacies(fresh);
-    } finally {
-      setIsLocatingGps(false);
     }
   };
 
@@ -905,80 +887,35 @@ export default function PrescriptionScanner() {
 
                 {/* ===== NEARBY PHARMACIES ===== */}
                 <div className="bg-card rounded-2xl border border-border/50 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                    <div>
-                      <h4 className="font-bold text-lg flex items-center gap-2">
-                        <MapPin className="w-5 h-5 text-emerald-500" />
-                        Nearby Pharmacies for Your Medicines
-                        {userCoords.city && (
-                          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-                            {userCoords.city}
-                          </span>
-                        )}
-                      </h4>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        Tap any green pin on the map or click Go for directions
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {isLoadingPharmacies && (
-                        <Loader2 className="w-5 h-5 animate-spin text-primary" />
-                      )}
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="rounded-xl text-xs h-8"
-                        onClick={() =>
-                          navigate(
-                            `/nearby-stores?medicine=${encodeURIComponent(
-                              scanResult.medicines.map((m) => m.name).join(', ')
-                            )}`
-                          )
-                        }
-                      >
-                        <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
-                        Full Map ({pharmacies.length})
-                      </Button>
-                    </div>
+                  <div className="flex items-center justify-between mb-4">
+                    <h4 className="font-bold text-lg flex items-center gap-2">
+                      <MapPin className="w-5 h-5 text-emerald-500" />
+                      Nearby Pharmacies
+                    </h4>
+                    {isLoadingPharmacies && (
+                      <Loader2 className="w-5 h-5 animate-spin text-primary" />
+                    )}
                   </div>
 
                   {pharmacies.length > 0 ? (
                     <>
-                      <div className="mb-4">
-                        <PharmacyMap
-                          userLocation={userCoords}
-                          pharmacies={pharmacies}
-                          selectedPharmacyId={selectedPharmacyId}
-                          onSelectPharmacy={(p) => setSelectedPharmacyId(p.id)}
-                          medicineQuery={scanResult.medicines.map((m) => m.name).join(', ')}
-                          onLocateMe={handlePreciseGps}
-                          isLocating={isLocatingGps}
-                          heightClass="h-[280px] md:h-[340px]"
-                        />
-                      </div>
-
                       <div className="grid gap-3">
                         {displayedPharmacies.map((pharmacy, index) => (
                           <motion.div
                             key={pharmacy.id}
                             initial={{ opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
-                            transition={{ delay: index * 0.05 }}
-                            onClick={() => setSelectedPharmacyId(pharmacy.id)}
-                            className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${
-                              selectedPharmacyId === pharmacy.id
-                                ? 'bg-primary/10 border-primary shadow-md'
-                                : 'bg-muted/50 border-border/50 hover:shadow-md'
-                            }`}
+                            transition={{ delay: index * 0.1 }}
+                            className="flex items-center justify-between p-4 bg-muted/50 rounded-xl border border-border/50 hover:shadow-md transition-shadow"
                           >
-                            <div className="flex items-start gap-3 min-w-0 pr-2">
-                              <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${pharmacy.isOpen ? 'bg-emerald-100 dark:bg-emerald-900/30' : 'bg-red-100 dark:bg-red-900/30'
+                            <div className="flex items-start gap-3">
+                              <div className={`w-10 h-10 rounded-full flex items-center justify-center ${pharmacy.isOpen ? 'bg-emerald-100 dark:bg-emerald-900/30' : 'bg-red-100 dark:bg-red-900/30'
                                 }`}>
                                 <MapPin className={`w-5 h-5 ${pharmacy.isOpen ? 'text-emerald-600' : 'text-red-600'}`} />
                               </div>
-                              <div className="min-w-0">
-                                <h5 className="font-semibold truncate">{pharmacy.name}</h5>
-                                <p className="text-xs text-muted-foreground line-clamp-1">{pharmacy.address}</p>
+                              <div>
+                                <h5 className="font-semibold">{pharmacy.name}</h5>
+                                <p className="text-xs text-muted-foreground">{pharmacy.address}</p>
                                 <div className="flex items-center gap-2 mt-1">
                                   <span className="text-xs font-medium text-primary">{pharmacy.distance}</span>
                                   <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${pharmacy.isOpen
@@ -990,16 +927,13 @@ export default function PrescriptionScanner() {
                                 </div>
                               </div>
                             </div>
-                            <div className="flex gap-2 shrink-0">
+                            <div className="flex gap-2">
                               {pharmacy.phone && (
                                 <Button
                                   size="sm"
                                   variant="outline"
                                   className="rounded-lg h-9 px-3"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    callPharmacy(pharmacy.phone!);
-                                  }}
+                                  onClick={() => callPharmacy(pharmacy.phone!)}
                                 >
                                   <Phone className="w-4 h-4" />
                                 </Button>
@@ -1007,10 +941,7 @@ export default function PrescriptionScanner() {
                               <Button
                                 size="sm"
                                 className="rounded-lg h-9 px-3 bg-primary"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openDirections(pharmacy, userCoords);
-                                }}
+                                onClick={() => openDirections(pharmacy, userCoords)}
                               >
                                 <Navigation className="w-4 h-4 mr-1" />
                                 Go
@@ -1029,6 +960,21 @@ export default function PrescriptionScanner() {
                           <ChevronDown className={`w-4 h-4 ml-1 transition-transform ${showAllPharmacies ? 'rotate-180' : ''}`} />
                         </Button>
                       )}
+                      <div className="mt-3 pt-3 border-t border-border/50">
+                        <Button
+                          variant="outline"
+                          className="w-full rounded-xl"
+                          onClick={() =>
+                            openNearbyOnGoogleMaps(
+                              userCoords,
+                              scanResult.medicines.map((m) => m.name).join(', ')
+                            )
+                          }
+                        >
+                          <ExternalLink className="w-4 h-4 mr-2" />
+                          View All Nearby Pharmacies on Google Maps
+                        </Button>
+                      </div>
                     </>
                   ) : isLoadingPharmacies ? (
                     <div className="text-center py-8 text-muted-foreground">
